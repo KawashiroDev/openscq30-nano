@@ -1,0 +1,4 @@
+build/
+.nanoapps/
+.nanoapps-stock/
+.nanoapps-pr/
