@@ -34,7 +34,7 @@ RFCOMM client), and this app speaks the Soundcore protocol over it:
  NanoApps resident         Bluetooth serial link: SDP → RFCOMM over the firmware's L2CAP channels
 ```
 
-The Bluetooth serial API is proposed to NanoApps upstream. Until a NanoApps release includes it,
+The Bluetooth serial API is proposed to NanoApps upstream ([nfzerox/NanoApps#24](https://github.com/nfzerox/NanoApps/pull/24)). Until a NanoApps release includes it,
 `install.sh` adds it to the resident with `integration/nanoapps-hb_bt.patch`.
 
 ## Tests
