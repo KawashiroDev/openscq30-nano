@@ -174,6 +174,23 @@ static void test_busy_pipe(void)
     CHECK_EQ(H.requests, 1);                 /* a refused write is not an attempt */
 }
 
+static void test_stuck_pipe(void)
+{
+    reset_world();
+    H.busy_writes = 1000000;                 /* the link never takes another write */
+    scq_link_start(&L, now);
+    run(SCQ_STALL_MS - 100);
+    CHECK(!L.stalled);
+    run(200);
+    CHECK(L.stalled);
+    CHECK(!L.no_response);
+    H.busy_writes = 0;                       /* a new link: starts clean */
+    scq_link_start(&L, now);
+    CHECK(!L.stalled);
+    run(500);
+    CHECK(L.state.valid);
+}
+
 int main(void)
 {
     test_happy_path();
@@ -181,6 +198,7 @@ int main(void)
     test_silent();
     test_unanswered_set_rerequests_state();
     test_busy_pipe();
+    test_stuck_pipe();
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
     printf("test_link: all passed\n");
     return 0;

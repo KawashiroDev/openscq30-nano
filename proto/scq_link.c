@@ -70,7 +70,12 @@ static void pump(scq_link_t *l, uint32_t now)
             if (!was_state) request_state(l);
             continue;
         }
-        if (l->pipe.write(l->pipe.ctx, o, l->out[slot].len) != 0) return;   /* try again next poll */
+        if (l->pipe.write(l->pipe.ctx, o, l->out[slot].len) != 0) {      /* try again next poll */
+            if (!l->blocked) { l->blocked = 1; l->blocked_t = now; }
+            else if ((uint32_t)(now - l->blocked_t) >= SCQ_STALL_MS) l->stalled = 1;
+            return;
+        }
+        l->blocked = 0;
         l->out_tries++;
         l->out_t = now;
         return;
@@ -89,6 +94,8 @@ void scq_link_start(scq_link_t *l, uint32_t now)
     (void)now;
     l->active = 1;
     l->no_response = 0;
+    l->stalled = 0;
+    l->blocked = 0;
     l->out_r = l->out_w = 0;
     l->out_tries = 0;
     scq_rx_reset(&l->rx);

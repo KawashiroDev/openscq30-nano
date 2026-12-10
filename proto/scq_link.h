@@ -23,11 +23,15 @@ typedef struct {
 
 #define SCQ_OUT_SLOTS   8u
 #define SCQ_OUT_MAX     160u
+#define SCQ_STALL_MS    4000u
 
 typedef struct {
     scq_pipe_t pipe;
     uint8_t active;             /* scq_link_start() called and not stopped */
     uint8_t no_response;        /* the state request went unanswered three times: not a Soundcore device? */
+    uint8_t stalled;            /* the pipe has refused every write for SCQ_STALL_MS: the link is stuck */
+    uint8_t blocked;            /* the last write was refused, since blocked_t */
+    uint32_t blocked_t;
     scq_rx_t rx;
 
     /* outbound Soundcore packets: queue; [out_r] is in flight when out_tries > 0 */

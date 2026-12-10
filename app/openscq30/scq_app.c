@@ -33,6 +33,7 @@ static hb_bt_service_t s_svc[2];      /* Soundcore's vendor service, else the se
 static hb_bt_status_t s_st;
 static scq_link_t s_link;
 static int s_attempts, s_gave_up, s_no_response;
+static int s_silent;                  /* sessions in a row on which the state request went unanswered */
 static uint32_t s_next_try;
 #define S (s_link.state)              /* the headset state, as last reported */
 static int16_t s_custom[8];           /* the custom EQ being edited */
@@ -68,17 +69,19 @@ static void link_tick(const hb_bt_api_t *bt, uint32_t now)
     bt->poll();
     s_st.size = sizeof s_st;
     bt->status(&s_st);
-    if (!s_st.device) { s_attempts = 0; s_gave_up = 0; s_no_response = 0; }
+    if (!s_st.device) { s_attempts = 0; s_gave_up = 0; s_no_response = 0; s_silent = 0; }
 
     if (s_st.phase == HB_BT_OPEN) {
         if (!s_link.active) scq_link_start(&s_link, now);
         scq_link_poll(&s_link, now);
-        if (S.valid) s_attempts = 0;
-        if (s_link.no_response) {             /* the channel works, but nothing speaks Soundcore on it */
+        if (S.valid) { s_attempts = 0; s_silent = 0; }
+        if (s_link.stalled || s_link.no_response) {
+            /* A stuck or silent session: start a new one (counts as an attempt). Silent twice in a
+             * row: the channel works, but nothing speaks Soundcore on it. */
+            hb_trace_log("SCQDROP ", s_link.stalled, s_link.no_response);
+            if (s_link.no_response && ++s_silent >= 2) { s_no_response = 1; s_gave_up = 1; }
             scq_link_stop(&s_link);
             bt->close();
-            s_no_response = 1;
-            s_gave_up = 1;
         }
         return;
     }
@@ -389,6 +392,7 @@ static void on_retry(lv_event_t *e)
     (void)e;
     s_attempts = 0;
     s_gave_up = 0;
+    s_silent = 0;
     s_no_response = 0;
     s_next_try = 0;
 }
@@ -659,6 +663,10 @@ HB_APP_ENTRY(payload_entry)
     const hb_bt_api_t *bt = hb_bt();
     scq_pipe_t pipe = { pipe_write, pipe_read, (void *)bt };
     scq_link_init(&s_link, &pipe);
+    /* Start from a new session: a link left from an earlier visit may have gone stale while the nano
+     * slept (older residents keep it open after the app exits). The channel is remembered, so
+     * reconnecting skips the service lookup. */
+    if (bt) bt->close();
     build(lv_screen_active());
     refresh();
     hb_lv_set_frame_cb(tick);
