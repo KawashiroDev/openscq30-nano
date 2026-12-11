@@ -1,6 +1,6 @@
 # OpenSCQ30 for iPod nano 7th generation
 
-A port of [OpenSCQ30](https://github.com/Oppzippy/OpenSCQ30) (Soundcore headphone control) to the
+An unofficial port of [OpenSCQ30](https://github.com/Oppzippy/OpenSCQ30) (Soundcore headphone control) to the
 iPod nano 7G, as a [NanoApps](https://github.com/nfzerox/NanoApps) app. It talks to the headphones
 directly over the nano's own Bluetooth: no phone involved.
 
