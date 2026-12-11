@@ -15,10 +15,13 @@ static void copy(void *d, const void *s, unsigned n)
 }
 
 static int is_state_req(const uint8_t *p) { return p[5] == 0x01 && p[6] == 0x01; }
+/* Requests carry no body; a set always does. */
+static int is_request(const uint8_t *p, unsigned len) { return len <= SCQ_HDR_LEN + 1u && (unsigned)(p[7] | (p[8] << 8)) == len; }
+static int checksum_of(const scq_link_t *l) { return !(l->dev.model->flags & MF_NO_CHECKSUM); }
 
 static int enqueue(scq_link_t *l, const uint8_t *pkt, unsigned len)
 {
-    if (len < SCQ_HDR_LEN + 1u || len > SCQ_OUT_MAX) return -1;
+    if (len < SCQ_HDR_LEN || len > SCQ_OUT_MAX) return -1;     /* a request without checksum (a3116) is 9 bytes */
     if (l->out_w - l->out_r >= SCQ_OUT_SLOTS) return -1;
     unsigned slot = l->out_w % SCQ_OUT_SLOTS;
     copy(l->out[slot].data, pkt, len);
@@ -31,21 +34,25 @@ static void request_state(scq_link_t *l)
 {
     for (unsigned i = l->out_r; i != l->out_w; i++)
         if (is_state_req(l->out[i % SCQ_OUT_SLOTS].data)) return;
-    uint8_t b[16];
-    unsigned n = scq_build_request_state(b, sizeof b);
-    enqueue(l, b, n);
+    uint8_t b[64];
+    unsigned n = scq_dev_requests(&l->dev, b, sizeof b), at = 0, k;
+    if (l->dev.valid) n = scq_packet_len(b, n);     /* known headset: the state is enough */
+    while (at < n && (k = scq_packet_len(b + at, n - at)) != 0) {
+        enqueue(l, b + at, k);
+        at += k;
+    }
 }
 
 static void handle_packet(scq_link_t *l, const scq_packet_t *pkt)
 {
     l->rx_packets++;
-    if (scq_apply_packet(&l->state, pkt)) l->state_seq++;
+    if (scq_dev_apply(&l->dev, pkt)) l->state_seq++;
+    else if (pkt->cmd0 == 0x01 && pkt->cmd1 == 0x01 && !l->dev.valid) l->mismatch = 1;
     if (l->out_r != l->out_w && l->out_tries) {
         const uint8_t *o = l->out[l->out_r % SCQ_OUT_SLOTS].data;
         unsigned len = l->out[l->out_r % SCQ_OUT_SLOTS].len;
+        (void)len;
         if (o[5] == pkt->cmd0 && o[6] == pkt->cmd1) {
-            scq_apply_sent(&l->state, o, len);
-            l->state_seq++;
             l->acks++;
             l->out_r++;
             l->out_tries = 0;
@@ -60,14 +67,14 @@ static void pump(scq_link_t *l, uint32_t now)
         const uint8_t *o = l->out[slot].data;
         if (l->out_tries && (uint32_t)(now - l->out_t) < ACK_STEP_MS * l->out_tries) return;
         if (l->out_tries >= ACK_TRIES) {
-            int was_state = is_state_req(o);
+            int was_state = is_state_req(o), was_request = is_request(o, l->out[slot].len);
             l->req_failures++;
             l->last_fail_cmd[0] = o[5];
             l->last_fail_cmd[1] = o[6];
             l->out_r++;
             l->out_tries = 0;
-            if (was_state && !l->state.valid) { l->no_response = 1; l->out_r = l->out_w; return; }
-            if (!was_state) request_state(l);
+            if (was_state && !l->dev.valid) { l->no_response = 1; l->out_r = l->out_w; return; }
+            if (!was_request) request_state(l);    /* a set went unanswered: what did the headset do? */
             continue;
         }
         if (l->pipe.write(l->pipe.ctx, o, l->out[slot].len) != 0) {      /* try again next poll */
@@ -82,11 +89,20 @@ static void pump(scq_link_t *l, uint32_t now)
     }
 }
 
-void scq_link_init(scq_link_t *l, const scq_pipe_t *pipe)
+void scq_link_init(scq_link_t *l, const scq_pipe_t *pipe, const scq_model_t *model)
 {
     zero(l, sizeof *l);
     l->pipe = *pipe;
-    scq_rx_reset(&l->rx);
+    scq_link_set_model(l, model);
+}
+
+void scq_link_set_model(scq_link_t *l, const scq_model_t *model)
+{
+    scq_dev_init(&l->dev, model);
+    scq_rx_reset(&l->rx, checksum_of(l));
+    l->out_r = l->out_w = 0;
+    l->out_tries = 0;
+    l->state_seq++;
 }
 
 void scq_link_start(scq_link_t *l, uint32_t now)
@@ -94,11 +110,12 @@ void scq_link_start(scq_link_t *l, uint32_t now)
     (void)now;
     l->active = 1;
     l->no_response = 0;
+    l->mismatch = 0;
     l->stalled = 0;
     l->blocked = 0;
     l->out_r = l->out_w = 0;
     l->out_tries = 0;
-    scq_rx_reset(&l->rx);
+    scq_rx_reset(&l->rx, checksum_of(l));
     request_state(l);
 }
 
@@ -128,10 +145,22 @@ void scq_link_poll(scq_link_t *l, uint32_t now)
     pump(l, now);
 }
 
-int scq_link_submit(scq_link_t *l, const uint8_t *pkt, unsigned len)
+int scq_link_submit(scq_link_t *l, const uint8_t *pkts, unsigned len)
 {
-    if (!l->active || !l->state.valid) return -1;
-    return enqueue(l, pkt, len);
+    unsigned count = 0, at = 0, k;
+    if (!l->active || !l->dev.valid || !len) return -1;
+    while (at < len) {
+        k = scq_packet_len(pkts + at, len - at);
+        if (!k || k > SCQ_OUT_MAX) return -1;
+        at += k;
+        count++;
+    }
+    if (l->out_w - l->out_r + count > SCQ_OUT_SLOTS) return -1;
+    for (at = 0; at < len; at += k) {
+        k = scq_packet_len(pkts + at, len - at);
+        enqueue(l, pkts + at, k);
+    }
+    return 0;
 }
 
 unsigned scq_link_queued(const scq_link_t *l) { return l->out_w - l->out_r; }
