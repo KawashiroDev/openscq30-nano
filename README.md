@@ -8,6 +8,9 @@ directly over the nano's own Bluetooth: no phone involved.
 hardware with the **Soundcore P40i (A3955)** only; the other models are checked against OpenSCQ30's
 own tests (see [Tests](#tests)).
 
+
+![Main](https://github.com/KawashiroDev/openscq30-nano/blob/main/screenshots/main1.png)
+
 ## Supported headphones
 
 The first time you open the app with a pair connected, it asks which model it is, as OpenSCQ30 does.
