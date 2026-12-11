@@ -10,6 +10,8 @@ own tests (see [Tests](#tests)).
 
 
 ![Main](https://github.com/KawashiroDev/openscq30-nano/blob/main/screenshots/main1.png)
+![EQ](https://github.com/KawashiroDev/openscq30-nano/blob/main/screenshots/eq.png)
+![Settings](https://github.com/KawashiroDev/openscq30-nano/blob/main/screenshots/settings.png)
 
 ## Supported headphones
 
